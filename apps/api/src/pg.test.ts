@@ -715,7 +715,11 @@ describe('API (isolamento, RBAC, chaves, validação)', () => {
     expect(temporaryPassword).toHaveLength(20);
 
     // Sessão antiga caiu.
-    const old = await app.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie: memberCookie } });
+    const old = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { cookie: memberCookie },
+    });
     expect(old.statusCode).toBe(401);
     // Login com a temporária funciona e exige troca antes de qualquer função protegida.
     const l = await app.inject({
