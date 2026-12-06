@@ -8,6 +8,7 @@ import {
 import { requirePermission } from '../auth/plugin.js';
 import { createApiKey } from '../auth/api-keys.js';
 import { hashPassword } from '../auth/password.js';
+import { generateTemporaryPassword } from '../auth/temp-password.js';
 import { iso, parseOr400 } from './util.js';
 
 const idParam = z.object({ id: z.coerce.number().int().positive() });
@@ -87,6 +88,41 @@ export async function orgRoutes(app: FastifyInstance) {
     );
     if (body.disabled) await app.db.run('DELETE FROM sessions WHERE user_id = ?', [params.id]);
     return { ok: true };
+  });
+
+  // Recuperação sem e-mail: owner/admin gera uma senha temporária exclusiva para um
+  // membro da própria organização. Troca obrigatória e sessões antigas revogadas.
+  // Não vale para o proprietário (mesma regra do PATCH) nem para a organização de demonstração.
+  app.post('/api/org/users/:id/reset-password', users, async (request, reply) => {
+    const params = parseOr400(idParam, request.params, reply);
+    if (!params) return;
+    const p = request.principal!;
+    if (p.user?.orgIsDemo)
+      return reply
+        .code(403)
+        .send({ error: 'forbidden', message: 'Indisponível na demonstração pública.' });
+    if (p.user?.id === params.id)
+      return reply
+        .code(400)
+        .send({ error: 'self_change', message: 'Use a troca de senha da sua própria conta.' });
+    const target = await app.db.get<{ role: string }>(
+      'SELECT role FROM users WHERE id = ? AND org_id = ?',
+      [params.id, p.orgId],
+    );
+    if (!target)
+      return reply.code(404).send({ error: 'not_found', message: 'Usuário não encontrado.' });
+    if (target.role === 'owner')
+      return reply
+        .code(403)
+        .send({ error: 'forbidden', message: 'O proprietário não pode ser alterado.' });
+    const temporaryPassword = generateTemporaryPassword();
+    await app.db.run(
+      'UPDATE users SET password_hash = ?, must_change_password = TRUE WHERE id = ? AND org_id = ?',
+      [await hashPassword(temporaryPassword), params.id, p.orgId],
+    );
+    await app.db.run('DELETE FROM sessions WHERE user_id = ?', [params.id]);
+    // A senha aparece apenas nesta resposta.
+    return reply.header('Cache-Control', 'no-store').send({ temporaryPassword });
   });
 
   app.get('/api/org/api-keys', keys, async (request) => {
