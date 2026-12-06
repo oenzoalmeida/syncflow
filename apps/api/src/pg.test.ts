@@ -694,6 +694,63 @@ describe('API (isolamento, RBAC, chaves, validação)', () => {
     expect(users.statusCode).toBe(403);
   });
 
+  it('owner/admin redefine senha de membro: troca obrigatória, sessões caem, owner e outra org protegidos', async () => {
+    const a = await createOrg('owner');
+    const b = await createOrg('owner');
+    const ownerCookie = await login(a.email);
+    const memberEmail = `m-${a.slug}@test.dev`;
+    const hash = await hashPassword('senha-de-teste-123');
+    const [member] =
+      await db.raw()`INSERT INTO users (org_id, email, name, password_hash, role) VALUES (${a.orgId}, ${memberEmail}, 'Membro', ${hash}, 'operator') RETURNING id`;
+    const memberCookie = await login(memberEmail);
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/org/users/${member.id}/reset-password`,
+      headers: { cookie: ownerCookie },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['cache-control']).toBe('no-store');
+    const { temporaryPassword } = res.json();
+    expect(temporaryPassword).toHaveLength(20);
+
+    // Sessão antiga caiu.
+    const old = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { cookie: memberCookie },
+    });
+    expect(old.statusCode).toBe(401);
+    // Login com a temporária funciona e exige troca antes de qualquer função protegida.
+    const l = await app.inject({
+      method: 'POST',
+      url: '/api/auth/login',
+      payload: { email: memberEmail, password: temporaryPassword },
+    });
+    expect(l.statusCode).toBe(200);
+    const c = l.cookies.find((x) => x.name === 'sf_session')!;
+    const blocked = await app.inject({
+      method: 'GET',
+      url: '/api/tasks',
+      headers: { cookie: `${c.name}=${c.value}` },
+    });
+    expect(blocked.statusCode).toBe(403);
+
+    // Owner não é alvo; membro de outra organização não é visível.
+    const self = await app.inject({
+      method: 'POST',
+      url: `/api/org/users/${a.userId}/reset-password`,
+      headers: { cookie: ownerCookie },
+    });
+    expect(self.statusCode).toBe(400);
+    const cross = await app.inject({
+      method: 'POST',
+      url: `/api/org/users/${b.userId}/reset-password`,
+      headers: { cookie: ownerCookie },
+    });
+    expect(cross.statusCode).toBe(404);
+  });
+
   it('chave de API autentica, respeita o papel e revogação derruba o acesso', async () => {
     const { email } = await createOrg();
     const cookie = await login(email);
