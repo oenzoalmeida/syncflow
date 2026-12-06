@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
-import { createTaskRequestSchema, TASK_TYPE_INFO, type TaskType } from '@syncflow/shared';
+import { can, createTaskRequestSchema, TASK_TYPE_INFO, type TaskType } from '@syncflow/shared';
 import { api, ApiRequestError } from '../lib/api';
+import { useAuth } from '../auth/useAuth';
 import { useAsync } from '../lib/useAsync';
 import { useRouter } from '../router/router';
 import {
@@ -12,6 +13,7 @@ import {
   Textarea,
   Loading,
   Alert,
+  EmptyState,
 } from '../components/ui';
 
 /**
@@ -29,7 +31,15 @@ export function NewTaskPage() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [dedup, setDedup] = useState(false);
+  const { user } = useAuth();
+  const canWrite = user ? can(user.role, 'tasks:write') : false;
 
+  if (!canWrite)
+    return (
+      <EmptyState title="Sem permissão para criar tarefas">
+        Seu perfil é somente leitura. A criação de tarefas exige o perfil de operador.
+      </EmptyState>
+    );
   if (queues.status === 'loading') return <Loading />;
   if (queues.status === 'error') throw queues.error;
 
