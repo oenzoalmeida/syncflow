@@ -6,7 +6,7 @@ Plataforma distribuída de processamento de tarefas. Node, TypeScript, React e *
 
 Contas públicas de demonstração (também na tela de login): `operador@demo.test` (cria e cancela tarefas) e `leitor@demo.test` (somente leitura). Senha: `SyncFlow-Demo-2026`. Não use dados reais. Troca de senha, usuários e chaves de API ficam desativados na demonstração, e as tarefas são apagadas após 6 horas.
 
-A demonstração roda no Azure App Service (camada de entrada, 1 GB de memória, sem processo sempre ativo) com Postgres no Neon. A primeira requisição depois de um período parado pode demorar. Detalhes e limites: `docs/syncflow/hospedagem.md`.
+A demonstração roda no Azure App Service (camada de entrada, 1 GB de memória, sem processo sempre ativo) com Postgres no Neon. Detalhes e limites: `docs/syncflow/hospedagem.md`.
 
 ![Visão geral](docs/syncflow/screenshots/desktop-visao-geral.png)
 
