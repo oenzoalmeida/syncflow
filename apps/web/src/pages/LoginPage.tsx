@@ -86,7 +86,7 @@ export function LoginPage() {
           <h2 className="text-sm font-semibold text-fg">Demonstração pública</h2>
           <p className="mt-1 text-sm text-fg-muted">
             Contas compartilhadas, sem dados pessoais. As tarefas criadas aqui são apagadas depois
-            de {demo.retentionHours} horas, e o primeiro acesso após um período parado pode demorar.
+            de {demo.retentionHours} horas.
           </p>
           <ul className="mt-2 space-y-1 text-sm text-fg">
             {demo.accounts.map((a) => (
