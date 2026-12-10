@@ -1,61 +1,41 @@
 import type { FastifyInstance } from 'fastify';
+import type { Worker, WorkersResponse } from '@syncflow/shared';
 import { requirePermission } from '../auth/plugin.js';
-import { iso } from './util.js';
+import { workerFleetStatus, workerLabel } from './worker-telemetry.js';
 
 export async function workerRoutes(app: FastifyInstance) {
-  app.get('/api/workers', { preHandler: requirePermission('tasks:read') }, async (request) => {
-    const orgId = request.principal!.orgId;
-    const workers = await app.db.all<{
-      id: string;
-      hostname: string;
-      pid: number;
-      version: string;
-      concurrency: number;
-      status: string;
-      started_at: Date;
-      last_heartbeat_at: Date;
-      age: number;
-      processed_count: number;
-      failed_count: number;
-    }>(
-      `SELECT id, hostname, pid, version, concurrency, status, started_at, last_heartbeat_at,
-              extract(epoch FROM (now() - last_heartbeat_at))::float8 AS age, processed_count, failed_count
-       FROM workers WHERE last_heartbeat_at > now() - interval '1 day' ORDER BY (status = 'active') DESC, started_at DESC LIMIT 100`,
-    );
-    // Tarefas em execução: detalhes só das da própria organização; das outras, apenas a contagem.
-    const mine = await app.db.all<{
-      locked_by: string;
-      id: number;
-      type: string;
-      queue_name: string;
-    }>(
-      `SELECT t.locked_by, t.id, t.type, q.name AS queue_name FROM tasks t JOIN queues q ON q.id = t.queue_id
-       WHERE t.status = 'running' AND t.org_id = ?`,
-      [orgId],
-    );
-    const others = await app.db.all<{ locked_by: string; n: number }>(
-      `SELECT locked_by, count(*)::int AS n FROM tasks WHERE status = 'running' AND org_id <> ? GROUP BY locked_by`,
-      [orgId],
-    );
-    const otherBy = new Map(others.map((o) => [o.locked_by, o.n]));
-    return {
-      workers: workers.map((w) => ({
-        id: w.id,
-        hostname: w.hostname,
-        pid: w.pid,
-        version: w.version,
-        concurrency: w.concurrency,
-        status: w.status,
-        startedAt: iso(w.started_at)!,
-        lastHeartbeatAt: iso(w.last_heartbeat_at)!,
-        heartbeatAgeSeconds: w.age,
-        processedCount: w.processed_count,
-        failedCount: w.failed_count,
-        runningTasks: mine
-          .filter((m) => m.locked_by === w.id)
-          .map((m) => ({ id: m.id, type: m.type, queue: m.queue_name })),
-        runningOther: otherBy.get(w.id) ?? 0,
-      })),
-    };
-  });
+  app.get(
+    '/api/workers',
+    { preHandler: requirePermission('tasks:read') },
+    async (request): Promise<WorkersResponse> => {
+      const orgId = request.principal!.orgId;
+      const assigned = await app.db.all<{
+        locked_by: string;
+        id: number;
+        type: string;
+        queue_name: string;
+        status: Worker['status'];
+      }>(
+        `SELECT t.locked_by, t.id, t.type, q.name AS queue_name,
+                CASE WHEN w.id IS NULL OR
+                  (w.status IN ('active', 'draining') AND w.last_heartbeat_at <= now() - interval '20 seconds')
+                  THEN 'offline' ELSE w.status END AS status
+         FROM tasks t JOIN queues q ON q.id = t.queue_id AND q.org_id = t.org_id
+         LEFT JOIN workers w ON w.id = t.locked_by
+         WHERE t.status = 'running' AND t.org_id = ? AND t.locked_by IS NOT NULL
+         ORDER BY t.id DESC LIMIT 100`,
+        [orgId],
+      );
+      const mine = new Map<string, Worker>();
+      for (const row of assigned) {
+        let worker = mine.get(row.locked_by);
+        if (!worker) {
+          worker = { id: workerLabel(orgId, row.locked_by), status: row.status, runningTasks: [] };
+          mine.set(row.locked_by, worker);
+        }
+        worker.runningTasks.push({ id: row.id, type: row.type, queue: row.queue_name });
+      }
+      return { fleetStatus: await workerFleetStatus(app.db), workers: [...mine.values()] };
+    },
+  );
 }

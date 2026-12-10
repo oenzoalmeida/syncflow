@@ -11,7 +11,7 @@ import {
   taskEventSchema,
   taskSchema,
   userProfileSchema,
-  workerSchema,
+  workersResponseSchema,
   TASK_TYPE_INFO,
   type ApiKey,
   type ChangePasswordRequest,
@@ -34,7 +34,7 @@ import {
   type UpdateQueueRequest,
   type UpdateUserRequest,
   type UserProfile,
-  type Worker,
+  type WorkersResponse,
   z,
 } from '@syncflow/shared';
 
@@ -163,8 +163,7 @@ export const api = {
     request(`/api/queues/${id}`, z.object({ queue: queueSchema }), json('PATCH', data)),
 
   // Workers e métricas
-  workers: () =>
-    request('/api/workers', z.object({ workers: z.array(workerSchema) })).then((r) => r.workers),
+  workers: () => request('/api/workers', workersResponseSchema),
   metricsOverview: (window = 60) =>
     request(`/api/metrics/overview${qs({ window })}`, metricsOverviewSchema),
 
@@ -192,7 +191,7 @@ export type {
   TaskLog,
   TaskRun,
   TaskEvent,
-  Worker,
+  WorkersResponse,
   MetricsOverview,
   Failure,
   OrgUser,

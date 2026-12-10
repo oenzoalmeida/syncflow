@@ -499,8 +499,8 @@ export async function reap(db: DbClient, opts: ReapOptions = {}): Promise<ReapRe
       const delayMs = backoffMs(t.attempts, opts.backoff);
       const error =
         reason === 'abandoned'
-          ? `worker ${t.locked_by} deixou de enviar heartbeat; tarefa recuperada`
-          : `tempo limite excedido sem resposta do worker ${t.locked_by}`;
+          ? 'worker deixou de enviar heartbeat; tarefa recuperada'
+          : 'tempo limite excedido sem resposta do worker';
       await tx.run(
         `UPDATE tasks SET status = ?, run_at = CASE WHEN ? = 'queued' THEN now() + make_interval(secs => ?::float8 / 1000.0) ELSE run_at END,
                 finished_at = CASE WHEN ? = 'queued' THEN NULL ELSE now() END,

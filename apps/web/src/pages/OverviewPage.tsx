@@ -8,7 +8,6 @@ import { formatMs } from '../lib/labels';
 /** Visão geral: saúde da plataforma, contagens, taxa de sucesso e séries da última hora. */
 export function OverviewPage() {
   const metrics = useAsync(() => api.metricsOverview(60), []);
-  const workers = useAsync(() => api.workers(), []);
   const queues = useAsync(() => api.queues(), []);
 
   if (metrics.status === 'loading') return <Loading />;
@@ -131,24 +130,17 @@ export function OverviewPage() {
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardTitle>Workers</CardTitle>
-          {workers.status === 'success' && (
-            <p className="mt-2 text-sm text-fg-muted">
-              <Badge tone="success">
-                {workers.data.filter((w) => w.status === 'active').length} ativos
-              </Badge>{' '}
-              <Badge tone="neutral">
-                {
-                  workers.data.filter((w) => w.status === 'offline' || w.status === 'stopped')
-                    .length
-                }{' '}
-                parados
-              </Badge>{' '}
-              ·{' '}
-              <Link href="/workers" className="text-primary underline">
-                detalhes
-              </Link>
-            </p>
-          )}
+          <p className="mt-2 text-sm text-fg-muted">
+            <Badge tone={m.workers.fleetStatus === 'available' ? 'success' : 'neutral'}>
+              {m.workers.fleetStatus === 'available'
+                ? 'frota disponível'
+                : 'frota sem worker ativo no momento'}
+            </Badge>{' '}
+            ·{' '}
+            <Link href="/workers" className="text-primary underline">
+              tarefas em execução
+            </Link>
+          </p>
         </Card>
         <Card>
           <CardTitle>Filas</CardTitle>

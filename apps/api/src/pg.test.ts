@@ -74,10 +74,11 @@ async function createOrg(role: 'owner' | 'admin' | 'operator' | 'viewer' = 'owne
   return { orgId: org.id as number, userId: user.id as number, email, slug };
 }
 
-async function login(email: string): Promise<string> {
+async function login(email: string, remoteAddress?: string): Promise<string> {
   const res = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
+    ...(remoteAddress ? { remoteAddress } : {}),
     payload: { email, password: 'senha-de-teste-123' },
   });
   expect(res.statusCode).toBe(200);
@@ -634,6 +635,115 @@ describe('recuperação após morte abrupta (kill -9)', () => {
 // ---------------------------------------------------------------------------
 
 describe('API (isolamento, RBAC, chaves, validação)', () => {
+  it('limita a telemetria dos workers à organização e a disponibilidade geral', async () => {
+    const mine = await createOrg('viewer');
+    const other = await createOrg('viewer');
+    const mineCookie = await login(mine.email, '192.0.2.1');
+    const otherCookie = await login(other.email, '192.0.2.2');
+    const sharedId = 'internal-worker-a.example-4291';
+    const otherOnlyId = 'internal-worker-b.example-4292';
+    for (const workerId of [sharedId, otherOnlyId]) {
+      await heartbeat(db, {
+        workerId,
+        hostname: 'internal-host.example',
+        pid: 4291,
+        version: 'internal-version',
+        concurrency: 12,
+        status: 'active',
+        leaseSeconds: 30,
+        runningTasks: [],
+        processedCount: 1728,
+        failedCount: 82,
+      });
+    }
+    const assign = async (orgId: number, workerId: string, message: string) => {
+      const { id } = await enqueue(db, orgId, {
+        queue: 'default',
+        type: 'demo.echo',
+        payload: { message },
+        createdBy: 'test',
+      });
+      const claimed = await claim(db, workerId, { leaseSeconds: 30 });
+      expect(claimed?.id).toBe(id);
+      return claimed!;
+    };
+    const ownRunning = await assign(mine.orgId, sharedId, 'Tarefa própria');
+    const ownFailed = await assign(mine.orgId, sharedId, 'Tarefa própria com falha');
+    const otherRunning = await assign(other.orgId, sharedId, 'Tarefa de outra organização');
+    const otherOnly = await assign(other.orgId, otherOnlyId, 'Outro worker');
+    const legacyError = `worker ${sharedId} deixou de enviar heartbeat; tarefa recuperada`;
+    await fail(db, ownFailed, sharedId, { error: legacyError, kind: 'failed', retryable: false });
+    await db.run(
+      `INSERT INTO task_events (org_id, task_id, kind, actor, data)
+       VALUES (?, ?, 'reaped', 'reaper', ?::jsonb)`,
+      [mine.orgId, ownFailed.id, { workerId: sharedId, error: legacyError }],
+    );
+    await db.run(
+      `INSERT INTO task_events (org_id, task_id, kind, actor, data)
+       VALUES (?, ?, 'reaped', 'reaper', to_jsonb(?::text))`,
+      [mine.orgId, ownFailed.id, JSON.stringify({ workerId: sharedId, error: legacyError })],
+    );
+
+    const get = (url: string, cookie = mineCookie) =>
+      app.inject({ method: 'GET', url, headers: { cookie } });
+    const mineResponse = await get('/api/workers');
+    expect(mineResponse.statusCode).toBe(200);
+    const own = mineResponse.json();
+    expect(own).toEqual({
+      fleetStatus: 'available',
+      workers: [
+        {
+          id: expect.stringMatching(/^worker-[a-f0-9]{16}$/),
+          status: 'active',
+          runningTasks: [{ id: ownRunning.id, type: 'demo.echo', queue: 'default' }],
+        },
+      ],
+    });
+    const alias = own.workers[0].id;
+    const theirs = (await get('/api/workers', otherCookie)).json();
+    expect(
+      theirs.workers
+        .flatMap((w: { runningTasks: { id: number }[] }) => w.runningTasks.map((task) => task.id))
+        .sort((a: number, b: number) => a - b),
+    ).toEqual([otherRunning.id, otherOnly.id]);
+    expect(
+      theirs.workers.find((w: { runningTasks: { id: number }[] }) =>
+        w.runningTasks.some((task) => task.id === otherRunning.id),
+      ).id,
+    ).not.toBe(alias);
+
+    const overview = (await get('/api/metrics/overview')).json();
+    expect(overview.workers).toEqual({ fleetStatus: 'available' });
+    expect(overview.totals.running).toBe(1);
+    const running = (await get(`/api/tasks/${ownRunning.id}`)).json();
+    expect(running.task.lockedBy).toBe(alias);
+    expect(running.runs[0].workerId).toBe(alias);
+    expect(running.events.find((e: { kind: string }) => e.kind === 'claimed').actor).toBe(alias);
+    const failed = (await get(`/api/tasks/${ownFailed.id}`)).json();
+    expect(failed.task.lastError).toBe('worker deixou de enviar heartbeat; tarefa recuperada');
+    expect(failed.events.filter((e: { kind: string }) => e.kind === 'reaped')).toEqual(
+      [1, 2].map(() =>
+        expect.objectContaining({
+          data: {
+            workerId: alias,
+            error: 'worker deixou de enviar heartbeat; tarefa recuperada',
+          },
+        }),
+      ),
+    );
+    const failures = (await get('/api/failures')).json();
+    expect(failures.failures[0].workerId).toBe(alias);
+    for (const payload of [own, theirs, overview, running, failed, failures]) {
+      expect(JSON.stringify(payload)).not.toContain('internal-');
+    }
+    expect((await get('/api/tasks?q=' + encodeURIComponent(sharedId))).json().tasks).toEqual([]);
+    expect(
+      (await get('/api/tasks?q=heartbeat')).json().tasks.map((t: { id: number }) => t.id),
+    ).toEqual([ownFailed.id]);
+    expect((await get(`/api/tasks/${otherRunning.id}`)).statusCode).toBe(404);
+    expect((await app.inject({ url: '/api/workers' })).statusCode).toBe(401);
+  });
+
   it('uma organização não enxerga as tarefas da outra', async () => {
     const a = await createOrg();
     const b = await createOrg();

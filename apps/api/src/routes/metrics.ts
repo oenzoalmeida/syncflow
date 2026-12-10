@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z, type MetricsOverview } from '@syncflow/shared';
 import { requirePermission } from '../auth/plugin.js';
 import { parseOr400 } from './util.js';
+import { workerFleetStatus } from './worker-telemetry.js';
 
 const query = z.object({ window: z.coerce.number().int().min(5).max(10_080).default(60) });
 
@@ -89,11 +90,6 @@ export async function metricsRoutes(app: FastifyInstance) {
         [orgId, win],
       );
 
-      const workers = await app.db.get<{ active: number; offline: number }>(
-        `SELECT count(*) FILTER (WHERE status = 'active')::int AS active, count(*) FILTER (WHERE status = 'offline')::int AS offline
-       FROM workers WHERE last_heartbeat_at > now() - interval '1 day'`,
-      );
-
       const finished = w!.completed + w!.failed + w!.timed_out + w!.abandoned;
       const body: MetricsOverview = {
         windowMinutes: win,
@@ -121,7 +117,7 @@ export async function metricsRoutes(app: FastifyInstance) {
           failedRuns: b.failed,
           runP95Ms: pct(b.p95),
         })),
-        workers: workers!,
+        workers: { fleetStatus: await workerFleetStatus(app.db) },
       };
       return body;
     },

@@ -33,6 +33,21 @@ npm run worker -w @syncflow/api  # em outro terminal; rode quantos quiser
 
 Dados de demonstração (organização marcada como demo, nomes de exemplo, executados por um worker real): `npm run db:seed`.
 
+### Telemetria dos workers
+
+O painel mostra apenas a disponibilidade geral da frota e os workers que têm
+tarefas em execução na organização autenticada. O status geral depende de haver
+algum worker ativo com heartbeat recente; não indica volume de trabalho, número
+de servidores ou atividade de outra organização. IDs são rótulos opacos por
+organização e processo da API. Podem mudar após restart ou entre réplicas e
+não devem ser usados como identificadores persistentes em integrações.
+
+O endpoint `GET /api/workers` retorna `fleetStatus` e até 100 tarefas em execução
+da própria organização, agrupadas por worker. `GET /api/metrics/overview` retorna
+`workers.fleetStatus`. Host, PID, versão, timestamps e contadores por worker
+permanecem internos; código que consumia os campos antigos deve usar o novo
+contrato da API.
+
 ### Docker Compose
 
 ```bash

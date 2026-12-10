@@ -15,6 +15,12 @@ import {
   UnknownTaskTypeError,
 } from '../queue/errors.js';
 import { iso, parseOr400 } from './util.js';
+import {
+  workerLabel,
+  workerSafeError,
+  workerSafeErrorSql,
+  workerSafeEvent,
+} from './worker-telemetry.js';
 
 interface TaskRow {
   id: number;
@@ -45,7 +51,7 @@ export const TASK_SELECT = `SELECT t.id, t.queue_id, q.name AS queue_name, t.typ
   t.result, t.last_error, t.created_by, t.created_at, t.updated_at, t.finished_at
   FROM tasks t JOIN queues q ON q.id = t.queue_id AND q.org_id = t.org_id`;
 
-export const toTask = (r: TaskRow): Task => ({
+export const toTask = (r: TaskRow, orgId: number): Task => ({
   id: r.id,
   queue: r.queue_name,
   queueId: r.queue_id,
@@ -58,11 +64,11 @@ export const toTask = (r: TaskRow): Task => ({
   maxAttempts: r.max_attempts,
   timeoutSeconds: r.timeout_seconds,
   idempotencyKey: r.idempotency_key,
-  lockedBy: r.locked_by,
+  lockedBy: r.locked_by === null ? null : workerLabel(orgId, r.locked_by),
   leaseExpiresAt: iso(r.lease_expires_at),
   cancelRequested: r.cancel_requested,
   result: r.result ?? null,
-  lastError: r.last_error,
+  lastError: workerSafeError(r.last_error),
   createdBy: r.created_by,
   createdAt: iso(r.created_at)!,
   updatedAt: iso(r.updated_at)!,
@@ -113,7 +119,9 @@ export async function taskRoutes(app: FastifyInstance) {
         where.push('t.id = ?');
         params.push(Number(q.q));
       } else {
-        where.push(`(t.type ILIKE ? OR t.idempotency_key ILIKE ? OR t.last_error ILIKE ?)`);
+        where.push(
+          `(t.type ILIKE ? OR t.idempotency_key ILIKE ? OR ${workerSafeErrorSql} ILIKE ?)`,
+        );
         const like = `%${q.q.replace(/[%_\\]/g, '\\$&')}%`;
         params.push(like, like, like);
       }
@@ -126,7 +134,7 @@ export async function taskRoutes(app: FastifyInstance) {
       `${TASK_SELECT} WHERE ${where.join(' AND ')} ORDER BY t.id DESC LIMIT ?`,
       [...params, q.limit + 1],
     );
-    const page = rows.slice(0, q.limit).map(toTask);
+    const page = rows.slice(0, q.limit).map((r) => toTask(r, orgId));
     return { tasks: page, nextBefore: rows.length > q.limit ? page[page.length - 1]!.id : null };
   });
 
@@ -156,7 +164,7 @@ export async function taskRoutes(app: FastifyInstance) {
         ]);
         return reply
           .code(res.deduplicated ? 200 : 201)
-          .send({ task: toTask(row!), deduplicated: res.deduplicated });
+          .send({ task: toTask(row!, p.orgId), deduplicated: res.deduplicated });
       } catch (err) {
         if (err instanceof QueueNotFoundError)
           return reply.code(404).send({ error: 'queue_not_found', message: err.message });
@@ -209,15 +217,15 @@ export async function taskRoutes(app: FastifyInstance) {
       [params.id, orgId],
     );
     return {
-      task: toTask(row),
+      task: toTask(row, orgId),
       runs: runs.map((r) => ({
         id: r.id,
         attempt: r.attempt,
-        workerId: r.worker_id,
+        workerId: workerLabel(orgId, r.worker_id),
         startedAt: iso(r.started_at)!,
         finishedAt: iso(r.finished_at),
         status: r.status,
-        error: r.error,
+        error: workerSafeError(r.error),
         durationMs: r.duration_ms,
         waitMs: r.wait_ms,
       })),
@@ -225,8 +233,7 @@ export async function taskRoutes(app: FastifyInstance) {
         id: e.id,
         ts: iso(e.ts)!,
         kind: e.kind,
-        actor: e.actor,
-        data: e.data,
+        ...workerSafeEvent(orgId, e.kind, e.actor, e.data),
       })),
     };
   });
@@ -257,7 +264,7 @@ export async function taskRoutes(app: FastifyInstance) {
         ts: iso(r.ts)!,
         attempt: r.attempt,
         level: r.level,
-        message: r.message,
+        message: workerSafeError(r.message)!,
         fields: r.fields,
       })),
     };
@@ -287,6 +294,7 @@ export async function taskRoutes(app: FastifyInstance) {
   });
 
   app.get('/api/failures', read, async (request) => {
+    const orgId = request.principal!.orgId;
     const rows = await app.db.all<{
       run_id: number;
       task_id: number;
@@ -304,7 +312,7 @@ export async function taskRoutes(app: FastifyInstance) {
        FROM task_runs r JOIN tasks t ON t.id = r.task_id AND t.org_id = r.org_id
        JOIN queues q ON q.id = t.queue_id
        WHERE r.org_id = ? AND r.status IN ('failed', 'timed_out', 'abandoned') ORDER BY r.id DESC LIMIT 100`,
-      [request.principal!.orgId],
+      [orgId],
     );
     return {
       failures: rows.map((r) => ({
@@ -313,9 +321,9 @@ export async function taskRoutes(app: FastifyInstance) {
         taskType: r.type,
         queue: r.queue_name,
         attempt: r.attempt,
-        workerId: r.worker_id,
+        workerId: workerLabel(orgId, r.worker_id),
         status: r.status,
-        error: r.error,
+        error: workerSafeError(r.error),
         finishedAt: iso(r.finished_at),
         taskStatus: r.task_status,
       })),

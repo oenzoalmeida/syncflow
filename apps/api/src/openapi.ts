@@ -113,7 +113,7 @@ const OPS: Op[] = [
   {
     method: 'get',
     path: '/api/workers',
-    summary: 'Workers, heartbeat e tarefas em execução.',
+    summary: 'Disponibilidade da frota e workers com tarefas da organização.',
     permission: 'tasks:read',
   },
   {
