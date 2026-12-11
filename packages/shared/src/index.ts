@@ -313,24 +313,22 @@ export const updateQueueRequestSchema = z.object({
 });
 export type UpdateQueueRequest = z.infer<typeof updateQueueRequestSchema>;
 
+export const workerFleetStatusSchema = z.enum(['available', 'unavailable']);
+export type WorkerFleetStatus = z.infer<typeof workerFleetStatusSchema>;
+
 export const workerSchema = z.object({
+  /** Rótulo opaco válido para esta organização e processo da API. */
   id: z.string(),
-  hostname: z.string(),
-  pid: z.number().int(),
-  version: z.string(),
-  concurrency: z.number().int(),
   status: z.enum(['active', 'draining', 'stopped', 'offline']),
-  startedAt: z.string(),
-  lastHeartbeatAt: z.string(),
-  heartbeatAgeSeconds: z.number(),
-  processedCount: z.number().int(),
-  failedCount: z.number().int(),
-  /** Tarefas em execução da organização do usuário neste worker. */
   runningTasks: z.array(z.object({ id: z.number().int(), type: z.string(), queue: z.string() })),
-  /** Quantidade de tarefas em execução de outras organizações (sem detalhes). */
-  runningOther: z.number().int(),
 });
 export type Worker = z.infer<typeof workerSchema>;
+
+export const workersResponseSchema = z.object({
+  fleetStatus: workerFleetStatusSchema,
+  workers: z.array(workerSchema),
+});
+export type WorkersResponse = z.infer<typeof workersResponseSchema>;
 
 export const metricsOverviewSchema = z.object({
   windowMinutes: z.number().int(),
@@ -377,7 +375,7 @@ export const metricsOverviewSchema = z.object({
       runP95Ms: z.number().nullable(),
     }),
   ),
-  workers: z.object({ active: z.number().int(), offline: z.number().int() }),
+  workers: z.object({ fleetStatus: workerFleetStatusSchema }),
 });
 export type MetricsOverview = z.infer<typeof metricsOverviewSchema>;
 

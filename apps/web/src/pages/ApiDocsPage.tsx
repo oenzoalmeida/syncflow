@@ -82,7 +82,7 @@ const ENDPOINTS: EndpointDoc[] = [
   {
     method: 'GET',
     path: '/api/workers',
-    summary: 'Workers registrados e heartbeats.',
+    summary: 'Disponibilidade da frota e workers com tarefas próprias.',
     permission: 'tasks:read',
   },
   {
